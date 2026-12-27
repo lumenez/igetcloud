@@ -42,7 +42,7 @@ jobs:
 
           for i in 1 2; do
             echo "[$i/2] ARM 1 OCPU / 6GB 생성 시도..."
-            if oci compute instance launch \
+            if oci compute instance launch --no-retry \
               --availability-domain "$AD" \
               --compartment-id "$COMP_ID" \
               --shape "VM.Standard.A1.Flex" \
