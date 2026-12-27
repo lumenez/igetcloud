@@ -53,7 +53,7 @@ jobs:
               --display-name "celyz-arm" \
               --ssh-authorized-keys-file "$HOME/arm.pub"; then
               echo "🎉 생성 성공!"
-              exit 0
+              exit 1
             fi
             sleep 15
           done
