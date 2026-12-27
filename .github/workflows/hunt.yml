@@ -29,8 +29,14 @@ jobs:
       - name: Hunt ARM every 30s
         env:
           OCI_ENV: ${{ secrets.OCI_ENV }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: |
           eval "$OCI_ENV"
+
+          send_discord() {
+            curl -s -H "Content-Type: application/json" \
+              -d "{\"content\":\"$1\"}" "$DISCORD_WEBHOOK" > /dev/null
+          }
 
           EXISTING=$(oci compute instance list \
             --compartment-id "$COMP_ID" \
@@ -39,12 +45,13 @@ jobs:
             --raw-output)
 
           if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
-            echo "✅ 이미 celyz-arm 생성 완료! 워크플로를 꺼주세요."
+            send_discord "✅ 이미 celyz-arm 생성 완료 상태입니다! GitHub Actions 워크플로를 꺼주세요."
             exit 0
           fi
 
           for i in $(seq 1 28); do
-            echo "[$i/28] $(TZ=Asia/Seoul date '+%H:%M:%S') ARM 1 OCPU / 6GB 시도..."
+            NOW=$(TZ=Asia/Seoul date '+%H:%M:%S')
+            echo "[$i/28] $NOW ARM 1 OCPU / 6GB 시도..."
             if oci compute instance launch --no-retry \
               --availability-domain "$AD" \
               --compartment-id "$COMP_ID" \
@@ -55,9 +62,10 @@ jobs:
               --assign-public-ip true \
               --display-name "celyz-arm" \
               --ssh-authorized-keys-file "$HOME/arm.pub"; then
-              echo "🎉 생성 성공! (알림 메일 발송을 위해 실패 코드로 종료합니다)"
-              exit 1
+              send_discord "🎉 **[$NOW] 생성 성공!** 오사카 ARM(1 OCPU / 6GB) 잡았습니다! 지금 OCI 콘솔 확인하고 워크플로 꺼주세요!"
+              exit 0
+            else
+              send_discord "⏳ [$NOW] ($i/28) 오사카 ARM 재고 없음"
             fi
             sleep 30
           done
-          echo "이번 주기 종료 - 다음 주기에 이어서 시도합니다."
