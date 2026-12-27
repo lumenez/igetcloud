@@ -28,6 +28,8 @@ jobs:
           chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
 
       - name: Try Launch ARM Instance
+        env:
+           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: |
           EXISTING=$(oci compute instance list \
             --compartment-id "$COMP_ID" \
