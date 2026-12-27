@@ -2,7 +2,7 @@ name: OCI ARM Hunter
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '23 */5 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -12,6 +12,7 @@ concurrency:
 jobs:
   hunt:
     runs-on: ubuntu-latest
+    timeout-minutes: 330
     steps:
       - name: Setup OCI CLI
         env:
@@ -49,9 +50,9 @@ jobs:
             exit 0
           fi
 
-          for i in $(seq 1 28); do
+          for i in $(seq 1 550); do
             NOW=$(TZ=Asia/Seoul date '+%H:%M:%S')
-            echo "[$i/28] $NOW ARM 1 OCPU / 6GB 시도..."
+            echo "[$i/550] $NOW ARM 1 OCPU / 6GB 시도..."
             if oci compute instance launch --no-retry \
               --availability-domain "$AD" \
               --compartment-id "$COMP_ID" \
@@ -65,7 +66,7 @@ jobs:
               send_discord "🎉 **[$NOW] 생성 성공!** 오사카 ARM(1 OCPU / 6GB) 잡았습니다! 지금 OCI 콘솔 확인하고 워크플로 꺼주세요!"
               exit 0
             else
-              send_discord "⏳ [$NOW] ($i/28) 오사카 ARM 재고 없음"
+              send_discord "⏳ [$NOW] ($i/550) 오사카 ARM 재고 없음"
             fi
             sleep 30
           done
