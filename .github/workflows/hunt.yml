@@ -27,7 +27,7 @@ jobs:
           printf '%s\n' "$SSH_PUB_KEY" > ~/arm.pub
           chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
 
-      - name: Hunt ARM every 30s
+      - name: Hunt 1/6 then Upgrade to 2/12
         env:
           OCI_ENV: ${{ secrets.OCI_ENV }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
@@ -39,34 +39,60 @@ jobs:
               -d "{\"content\":\"$1\"}" "$DISCORD_WEBHOOK" > /dev/null
           }
 
-          EXISTING=$(oci compute instance list \
+          INST_ID=$(oci compute instance list \
             --compartment-id "$COMP_ID" \
             --display-name "celyz-arm" \
             --query "data[?\"lifecycle-state\"!='TERMINATED'].id | [0]" \
             --raw-output)
 
-          if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
-            send_discord "✅ 이미 celyz-arm 생성 완료 상태입니다! GitHub Actions 워크플로를 꺼주세요."
-            exit 0
-          fi
-
           for i in $(seq 1 550); do
             NOW=$(TZ=Asia/Seoul date '+%H:%M:%S')
-            echo "[$i/550] $NOW ARM 1 OCPU / 6GB 시도..."
-            if oci compute instance launch --no-retry \
-              --availability-domain "$AD" \
-              --compartment-id "$COMP_ID" \
-              --shape "VM.Standard.A1.Flex" \
-              --shape-config '{"ocpus":1,"memoryInGBs":6}' \
-              --subnet-id "$SUBNET_ID" \
-              --image-id "$IMAGE_ID" \
-              --assign-public-ip true \
-              --display-name "celyz-arm" \
-              --ssh-authorized-keys-file "$HOME/arm.pub"; then
-              send_discord "🎉 **[$NOW] 생성 성공!** 오사카 ARM(1 OCPU / 6GB) 잡았습니다! 지금 OCI 콘솔 확인하고 워크플로 꺼주세요!"
+
+            # 1단계: 인스턴스가 없으면 1 OCPU / 6GB 생성 시도
+            if [ -z "$INST_ID" ] || [ "$INST_ID" = "None" ]; then
+              echo "[$i/550] $NOW [1단계] ARM 1/6 생성 시도..."
+              OUT=$(oci compute instance launch --no-retry \
+                --availability-domain "$AD" \
+                --compartment-id "$COMP_ID" \
+                --shape "VM.Standard.A1.Flex" \
+                --shape-config '{"ocpus":1,"memoryInGBs":6}' \
+                --subnet-id "$SUBNET_ID" \
+                --image-id "$IMAGE_ID" \
+                --assign-public-ip true \
+                --display-name "celyz-arm" \
+                --ssh-authorized-keys-file "$HOME/arm.pub" \
+                --query "data.id" --raw-output 2>&1)
+
+              if [[ "$OUT" == ocid1.instance.* ]]; then
+                INST_ID="$OUT"
+                send_discord "@everyone 🎉 **[$NOW] 1단계 성공!** 오사카 ARM(1/6) 생성 완료! 잠시 후 2/12 업그레이드를 자동 시작합니다."
+              else
+                send_discord "⏳ [$NOW] ($i/550) [1단계] 오사카 ARM 1/6 재고 없음"
+              fi
+              sleep 30
+              continue
+            fi
+
+            # 2단계: 이미 2 OCPU 이상인지 확인 후 아니면 2/12 업그레이드 시도
+            CUR_OCPUS=$(oci compute instance get --instance-id "$INST_ID" \
+              --query 'data."shape-config".ocpus' --raw-output 2>/dev/null)
+
+            case "$CUR_OCPUS" in
+              2|2.0)
+                send_discord "@everyone 🚀 **[$NOW] 최종 완료!** 오사카 ARM 2 OCPU / 12GB 업그레이드 끝! 이제 GitHub Actions 워크플로를 꺼주세요."
+                exit 0
+                ;;
+            esac
+
+            echo "[$i/550] $NOW [2단계] 2/12 업그레이드 시도..."
+            if oci compute instance update --no-retry \
+              --instance-id "$INST_ID" \
+              --shape-config '{"ocpus":2,"memoryInGBs":12}' \
+              --force; then
+              send_discord "@everyone 🚀 **[$NOW] 2단계 성공!** 오사카 ARM 2 OCPU / 12GB 업그레이드 완료! 이제 워크플로를 꺼주세요."
               exit 0
             else
-              send_discord "⏳ [$NOW] ($i/550) 오사카 ARM 재고 없음"
+              send_discord "⏳ [$NOW] ($i/550) [2단계] 1/6 보유 중 — 2/12 업그레이드 재고 대기"
             fi
             sleep 30
           done
