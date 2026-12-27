@@ -5,14 +5,13 @@ on:
     - cron: '*/15 * * * *'
   workflow_dispatch:
 
+concurrency:
+  group: oci-arm-hunt
+  cancel-in-progress: false
+
 jobs:
   hunt:
     runs-on: ubuntu-latest
-    env:
-      COMP_ID: "ocid1.tenancy.oc1..aaaaaaaaktlrp6xxb3a5dluixwytfcmh3xg3yhttiy4r3vqa6tdxp3fxgqna"
-      AD: "qbuR:AP-OSAKA-1-AD-1"
-      SUBNET_ID: "ocid1.subnet.oc1.ap-osaka-1.aaaaaaaa4rdmbqw3bvqdnskmiba3gfbaq3zewgemdz5ki7fvn54ne423fzta"
-      IMAGE_ID: "ocid1.image.oc1.ap-osaka-1.aaaaaaaak3n67s4iohm2uypglklk2kdy372zheoxdnirhm3tvmlegb5zn55a"
     steps:
       - name: Setup OCI CLI
         env:
@@ -27,14 +26,11 @@ jobs:
           printf '%s\n' "$SSH_PUB_KEY" > ~/arm.pub
           chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
 
-      - name: Try Launch ARM Instance
+      - name: Hunt ARM every 30s
         env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          OCI_ENV: ${{ secrets.OCI_ENV }}
         run: |
-          send_discord() {
-            curl -s -H "Content-Type: application/json" \
-              -d "{\"content\":\"$1\"}" "$DISCORD_WEBHOOK" > /dev/null
-          }
+          eval "$OCI_ENV"
 
           EXISTING=$(oci compute instance list \
             --compartment-id "$COMP_ID" \
@@ -43,12 +39,12 @@ jobs:
             --raw-output)
 
           if [ -n "$EXISTING" ] && [ "$EXISTING" != "None" ]; then
-            send_discord "✅ 이미 celyz-arm 인스턴스가 생성돼 있습니다! GitHub Actions 워크플로를 꺼주세요."
+            echo "✅ 이미 celyz-arm 생성 완료! 워크플로를 꺼주세요."
             exit 0
           fi
 
-          for i in 1 2; do
-            echo "[$i/2] ARM 1 OCPU / 6GB 생성 시도..."
+          for i in $(seq 1 28); do
+            echo "[$i/28] $(TZ=Asia/Seoul date '+%H:%M:%S') ARM 1 OCPU / 6GB 시도..."
             if oci compute instance launch --no-retry \
               --availability-domain "$AD" \
               --compartment-id "$COMP_ID" \
@@ -59,11 +55,9 @@ jobs:
               --assign-public-ip true \
               --display-name "celyz-arm" \
               --ssh-authorized-keys-file "$HOME/arm.pub"; then
-              send_discord "🎉 **생성 성공!** 오사카 ARM(1 OCPU / 6GB) 잡았습니다! OCI 콘솔 확인 후 워크플로를 꺼주세요."
-              exit 0
+              echo "🎉 생성 성공! (알림 메일 발송을 위해 실패 코드로 종료합니다)"
+              exit 1
             fi
-            [ "$i" -eq 1 ] && sleep 20
+            sleep 30
           done
-
-          NOW=$(TZ=Asia/Seoul date '+%m/%d %H:%M')
-          send_discord "⏳ [$NOW] 오사카 ARM 재고 없음 (2회 시도) — 15분 뒤 재시도합니다."
+          echo "이번 주기 종료 - 다음 주기에 이어서 시도합니다."
