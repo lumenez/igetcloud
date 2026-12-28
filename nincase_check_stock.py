@@ -13,19 +13,21 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "ko-KR,ko;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 def check_once(session: requests.Session) -> bool:
     res = session.get(URL, headers=HEADERS, timeout=15)
     res.raise_for_status()
 
-    soup = BeautifulSoup(res.text, "html.parser")
+    # res.content(바이트)로 넘겨 한글 UTF-8 인코딩 깨짐 방지
+    soup = BeautifulSoup(res.content, "html.parser", from_encoding="utf-8")
     text = soup.get_text(" ", strip=True)
 
-    # 점검/차단 페이지 오탐 방지
     if "젤다의 전설 40주년" not in text:
-        print("페이지 정상 로드 실패 또는 구조 변경")
+        title = soup.title.get_text(strip=True) if soup.title else "제목없음"
+        print(f"로드 실패 | status={res.status_code} | url={res.url} | title={title} | 본문={text[:150]}")
         return False
 
     is_sold_out = "품절" in text
@@ -48,7 +50,7 @@ def check_once(session: requests.Session) -> bool:
 
 def main():
     start = time.time()
-    max_duration = 270  # 4분 30초 동안 반복 후 정상 종료
+    max_duration = 270
 
     with requests.Session() as session:
         while True:
