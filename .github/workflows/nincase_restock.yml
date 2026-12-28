@@ -2,8 +2,14 @@ name: Nincase Restock Monitor
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      test_webhook:
+        description: "체크하면 디스코드 테스트 알림만 보내고 종료"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: nincase-restock
@@ -12,7 +18,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,4 +31,5 @@ jobs:
       - name: Check Nintendo Store stock
         env:
           NINCASE_DISCORD_WEBHOOK_URL: ${{ secrets.NINCASE_DISCORD_WEBHOOK_URL }}
+          TEST_WEBHOOK: ${{ github.event.inputs.test_webhook || 'false' }}
         run: python -u nincase_check_stock.py
