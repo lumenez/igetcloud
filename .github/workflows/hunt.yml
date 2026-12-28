@@ -32,6 +32,7 @@ jobs:
           OCI_ENV: ${{ secrets.OCI_ENV }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: |
+          set +e
           eval "$OCI_ENV"
 
           send_discord() {
