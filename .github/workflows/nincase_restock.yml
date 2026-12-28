@@ -1,0 +1,26 @@
+name: Nincase Restock Monitor
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nincase-restock
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+      - name: Check Nintendo Store stock
+        env:
+          NINCASE_DISCORD_WEBHOOK_URL: ${{ secrets.NINCASE_DISCORD_WEBHOOK_URL }}
+        run: python nincase_check_stock.py
