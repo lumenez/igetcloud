@@ -4,54 +4,101 @@ import time
 import requests
 from playwright.sync_api import sync_playwright
 
-URL = "https://store.nintendo.co.kr/beeapssabkor"
 WEBHOOK_URL = os.environ["NINCASE_DISCORD_WEBHOOK_URL"]
 
-def send_discord_alert(is_test: bool = False):
+STORES = [
+    {
+        "name": "한국닌텐도 공홈",
+        "url": "https://store.nintendo.co.kr/beeapssabkor",
+        "valid_keyword": "40주년",
+        "sold_out_keywords": ["품절"],
+        "cart_selector": "#product-addtocart-button",
+    },
+    {
+        "name": "겜우리",
+        "url": "https://gamewoori.com/product/%EB%8B%8C%ED%85%90%EB%8F%84-%EC%8A%A4%EC%9C%84%EC%B9%98-2-%ED%9C%B4%EB%8C%80%EC%9A%A9-%EC%BC%80%EC%9D%B4%EC%8A%A4-%EC%A0%A4%EB%8B%A4%EC%9D%98-%EC%A0%84%EC%84%A4-40%EC%A3%BC%EB%85%84-%EC%95%A0%EB%8B%88%EB%B2%84%EC%84%9C%EB%A6%AC-%EC%97%90%EB%94%94%EC%85%98/19521/",
+        "valid_keyword": "40주년",
+        "sold_out_keywords": ["SOLD OUT", "[품절]"],
+        "cart_selector": None,
+    },
+    {
+        "name": "컴퓨존",
+        "url": "https://www.compuzone.co.kr/product/product_detail.htm?ProductNo=1393911",
+        "valid_keyword": "40주년",
+        "sold_out_keywords": ["품절상품 재입고 알림", "재입고 알림 신청", "입고 지연 상품입니다"],
+        "cart_selector": None,
+    },
+    {
+        "name": "예스24",
+        "url": "https://www.yes24.com/product/goods/197207916",
+        "valid_keyword": "40주년",
+        "sold_out_keywords": ["일시품절"],
+        "cart_selector": None,
+    },
+    {
+        "name": "수정게임",
+        "url": "https://m.sj-game.com/product/detail.html?product_no=4938&cate_no=1&display_group=3",
+        "valid_keyword": "40주년",
+        "sold_out_keywords": ["SOLD OUT", "품절"],
+        "cart_selector": None,
+    },
+]
+
+def send_discord_alert(store_name: str = "", url: str = "", is_test: bool = False):
     if is_test:
-        content = "✅ **[테스트] 디스코드 웹후크 연결 성공!**\n재입고 시 이 채널로 바로 알림이 옵니다."
+        content = "✅ **[테스트] 디스코드 웹후크 연결 성공!**\n5개 쇼핑몰 중 재입고 시 이 채널로 바로 알림이 옵니다."
     else:
         content = (
-            "@everyone **재입고 감지!**\n"
+            f"@everyone **[{store_name}] 재입고 감지!**\n"
             "Nintendo Switch 2 휴대용 케이스 (젤다 40주년 에디션)\n"
-            f"{URL}"
+            f"{url}"
         )
     requests.post(WEBHOOK_URL, json={"content": content}, timeout=10).raise_for_status()
-    print("디스코드 알림 전송 완료")
+    print(f"디스코드 알림 전송 완료 ({store_name or '테스트'})")
 
-def check_page(page) -> bool:
-    page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+def check_store(page, store: dict) -> bool:
+    name = store["name"]
+    url = store["url"]
+    valid_kw = store["valid_keyword"]
+
+    page.goto(url, wait_until="domcontentloaded", timeout=25000)
 
     try:
         page.wait_for_function(
-            "() => document.body && document.body.innerText.includes('젤다의 전설 40주년')",
-            timeout=20000,
+            f"() => document.body && document.body.innerText.includes('{valid_kw}')",
+            timeout=15000,
         )
     except Exception:
         title = page.title()
-        snippet = page.inner_text("body")[:150].replace("\n", " ")
-        print(f"로드 실패 | url={page.url} | title={title} | 본문={snippet}")
+        print(f"[{name}] 로드 실패/지연 (건너뜀) | title={title}")
         return False
 
     text = page.inner_text("body")
-    is_sold_out = "품절" in text
-    has_cart_btn = page.locator("#product-addtocart-button").count() > 0
+    upper_text = text.upper()
+
+    is_sold_out = any(
+        (kw.upper() in upper_text) for kw in store["sold_out_keywords"]
+    )
+    has_cart_btn = (
+        bool(store["cart_selector"])
+        and page.locator(store["cart_selector"]).count() > 0
+    )
 
     if (not is_sold_out) or has_cart_btn:
-        send_discord_alert(is_test=False)
+        send_discord_alert(store_name=name, url=url)
         return True
 
-    print("현재 품절 상태")
+    print(f"[{name}] 품절")
     return False
 
 def main():
-    # 수동 테스트 모드일 때는 바로 테스트 메시지만 보내고 종료
     if os.environ.get("TEST_WEBHOOK", "false").lower() == "true":
         send_discord_alert(is_test=True)
         return
 
     start = time.time()
-    max_duration = 19800  # 5시간 30분 동안 공백 없이 30초 간격 연속 감시
+    max_duration = 19800  # 5시간 30분 연속 감시
+    alerted_stores = set()  # 한 번 알림 보낸 곳은 중복 도배 방지
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -71,11 +118,14 @@ def main():
 
         try:
             while True:
-                try:
-                    if check_page(page):
-                        break
-                except Exception as e:
-                    print(f"요청 오류(재시도 예정): {e}")
+                for store in STORES:
+                    if store["name"] in alerted_stores:
+                        continue
+                    try:
+                        if check_store(page, store):
+                            alerted_stores.add(store["name"])
+                    except Exception as e:
+                        print(f"[{store['name']}] 오류(건너뜀): {e}")
 
                 sleep_sec = random.uniform(25, 35)
                 if time.time() - start + sleep_sec >= max_duration:
