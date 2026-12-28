@@ -12,14 +12,16 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: pip install requests beautifulsoup4
+      - name: Install Playwright
+        run: |
+          pip install playwright requests
+          playwright install --with-deps chromium
       - name: Check Nintendo Store stock
         env:
           NINCASE_DISCORD_WEBHOOK_URL: ${{ secrets.NINCASE_DISCORD_WEBHOOK_URL }}
