@@ -1,5 +1,7 @@
+import html
 import os
 import random
+import re
 import time
 from datetime import datetime, timedelta, timezone
 import requests
@@ -8,10 +10,22 @@ from playwright.sync_api import sync_playwright
 WEBHOOK_URL = os.environ["NINCASE_DISCORD_WEBHOOK_URL"]
 KST = timezone(timedelta(hours=9))
 
-# 생존 알림 주기 (초) — 기본 2시간(7200초). 1시간마다 받고 싶으면 3600으로 변경
+# 생존 알림 주기 (초) — 현재 10분(600초). 1시간은 3600, 2시간은 7200
 HEARTBEAT_INTERVAL_SEC = 600
 # 특정 스토어가 연속으로 로드 실패할 때 경고를 보낼 기준 횟수
 CONSECUTIVE_FAIL_THRESHOLD = 10
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+
+HTTP_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+}
 
 STORES = [
     {
@@ -20,6 +34,7 @@ STORES = [
         "valid_keyword": "40주년",
         "sold_out_keywords": ["품절"],
         "cart_selector": "#product-addtocart-button",
+        "use_http_first": False,
     },
     {
         "name": "컴퓨존",
@@ -27,6 +42,7 @@ STORES = [
         "valid_keyword": "40주년",
         "sold_out_keywords": ["품절상품 재입고 알림", "재입고 알림 신청", "입고 지연 상품입니다"],
         "cart_selector": None,
+        "use_http_first": True,
     },
     {
         "name": "예스24",
@@ -34,12 +50,22 @@ STORES = [
         "valid_keyword": "40주년",
         "sold_out_keywords": ["일시품절"],
         "cart_selector": None,
+        "use_http_first": True,
     },
 ]
 
 
 def now_kst() -> str:
     return datetime.now(KST).strftime("%H:%M:%S")
+
+
+def format_error(err: Exception) -> str:
+    msg = str(err).replace("\n", " ").strip()
+    match = re.search(r"(net::ERR_[A-Z0-9_]+|Timeout \d+ms exceeded|\d{3} Client Error|\d{3} Server Error)", msg)
+    if match:
+        return f"{type(err).__name__}: {match.group(1)}"
+    short = msg[:60] if msg else ""
+    return f"{type(err).__name__}: {short}" if short else type(err).__name__
 
 
 def send_discord_message(content: str, label: str = "알림"):
@@ -69,40 +95,114 @@ def send_heartbeat(cycle: int, last_status: dict, is_first: bool = False):
     send_discord_message("\n".join(lines), label="생존 알림")
 
 
-def check_store(page, store: dict) -> tuple[str, str]:
+def decode_html(resp: requests.Response) -> str:
+    raw = resp.content
+    candidates = []
+    if resp.encoding and resp.encoding.lower() not in ("iso-8859-1", "latin-1"):
+        candidates.append(resp.encoding)
+    if resp.apparent_encoding:
+        candidates.append(resp.apparent_encoding)
+    candidates.extend(["utf-8", "cp949", "euc-kr"])
+
+    for enc in candidates:
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", errors="ignore")
+
+
+def check_store_http_sold_out(store: dict) -> bool:
+    """가벼운 HTTP 요청으로 명확한 품절 상태만 빠르게 판별.
+    재입고 의심이나 로드 실패 시 False를 반환해 Playwright로 정밀 재확인."""
+    name = store["name"]
+    try:
+        resp = requests.get(store["url"], headers=HTTP_HEADERS, timeout=12)
+        if resp.status_code != 200:
+            print(f"[{name}] HTTP {resp.status_code} -> Playwright로 재확인")
+            return False
+
+        raw_html = decode_html(resp)
+        plain = html.unescape(re.sub(r"<[^>]+>", " ", raw_html))
+        if store["valid_keyword"] not in plain:
+            return False
+
+        upper_text = plain.upper()
+        is_sold_out = any((kw.upper() in upper_text) for kw in store["sold_out_keywords"])
+        if is_sold_out:
+            print(f"[{name}] 품절 (HTTP)")
+            return True
+        return False
+    except Exception as e:
+        print(f"[{name}] HTTP 실패 ({format_error(e)}) -> Playwright로 재확인")
+        return False
+
+
+def check_store_playwright(context, store: dict) -> tuple[str, str]:
     name = store["name"]
     url = store["url"]
     valid_kw = store["valid_keyword"]
 
-    page.goto(url, wait_until="domcontentloaded", timeout=25000)
-
+    # 스토어마다 독립 탭을 열어 이전 사이트 오류가 다음 사이트에 영향을 주지 않도록 격리
+    page = context.new_page()
     try:
-        page.wait_for_function(
-            f"() => document.body && document.body.innerText.includes('{valid_kw}')",
-            timeout=15000,
+        # 이미지/폰트/미디어 로딩 차단으로 해외 IP 로딩 속도 개선
+        page.route(
+            "**/*",
+            lambda route: route.abort()
+            if route.request.resource_type in ("image", "media", "font")
+            else route.continue_(),
         )
-    except Exception:
-        title = page.title()
-        print(f"[{name}] 로드 실패/지연 (건너뜀) | title={title}")
-        return "failed", f"로드 실패/지연 (title: {title[:40]})"
 
-    text = page.inner_text("body")
-    upper_text = text.upper()
+        goto_error = None
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=25000)
+        except Exception as e:
+            goto_error = e
 
-    is_sold_out = any(
-        (kw.upper() in upper_text) for kw in store["sold_out_keywords"]
-    )
-    has_cart_btn = (
-        bool(store["cart_selector"])
-        and page.locator(store["cart_selector"]).count() > 0
-    )
+        try:
+            page.wait_for_function(
+                f"() => document.body && document.body.innerText.includes('{valid_kw}')",
+                timeout=12000,
+            )
+        except Exception as wait_err:
+            if goto_error is not None:
+                err_text = format_error(goto_error)
+                print(f"[{name}] 페이지 이동 실패: {err_text}")
+                return "failed", f"오류 ({err_text})"
+            title = (page.title() or "").strip()
+            print(f"[{name}] 로드 실패/지연 (건너뜀) | title={title} | {format_error(wait_err)}")
+            return "failed", f"로드 실패/지연 (title: {title[:35]})"
 
-    if (not is_sold_out) or has_cart_btn:
-        send_discord_alert(store_name=name, url=url)
-        return "restocked", "🎉 재입고 감지됨"
+        text = page.inner_text("body")
+        upper_text = text.upper()
 
-    print(f"[{name}] 품절")
-    return "sold_out", "품절 (정상 조회)"
+        is_sold_out = any(
+            (kw.upper() in upper_text) for kw in store["sold_out_keywords"]
+        )
+        has_cart_btn = (
+            bool(store["cart_selector"])
+            and page.locator(store["cart_selector"]).count() > 0
+        )
+
+        if (not is_sold_out) or has_cart_btn:
+            send_discord_alert(store_name=name, url=url)
+            return "restocked", "🎉 재입고 감지됨"
+
+        print(f"[{name}] 품절")
+        return "sold_out", "품절 (정상 조회)"
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+
+
+def check_store(context, store: dict) -> tuple[str, str]:
+    if store.get("use_http_first"):
+        if check_store_http_sold_out(store):
+            return "sold_out", "품절 (HTTP 정상)"
+    return check_store_playwright(context, store)
 
 
 def main():
@@ -124,15 +224,10 @@ def main():
             args=["--disable-blink-features=AutomationControlled"],
         )
         context = browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
+            user_agent=USER_AGENT,
             locale="ko-KR",
             viewport={"width": 1280, "height": 800},
         )
-        page = context.new_page()
 
         try:
             while True:
@@ -142,7 +237,7 @@ def main():
                     if name in alerted_stores:
                         continue
                     try:
-                        status, detail = check_store(page, store)
+                        status, detail = check_store(context, store)
                         last_status[name] = detail
                         if status == "restocked":
                             alerted_stores.add(name)
@@ -152,8 +247,9 @@ def main():
                         else:
                             fail_counts[name] += 1
                     except Exception as e:
-                        print(f"[{name}] 오류(건너뜀): {e}")
-                        last_status[name] = f"오류 ({type(e).__name__})"
+                        err_text = format_error(e)
+                        print(f"[{name}] 오류(건너뜀): {err_text}")
+                        last_status[name] = f"오류 ({err_text})"
                         fail_counts[name] += 1
 
                     if fail_counts[name] == CONSECUTIVE_FAIL_THRESHOLD:
@@ -188,6 +284,7 @@ def main():
                 pass
             raise
         finally:
+            context.close()
             browser.close()
 
 
