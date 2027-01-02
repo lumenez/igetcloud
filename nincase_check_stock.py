@@ -52,22 +52,6 @@ STORES = [
         "cart_selector": None,
         "use_http_first": True,
     },
-    {
-        "name": "다나와 가격비교",
-        "url": "https://prod.danawa.com/info/?pcode=124363016",
-        "valid_keyword": "40주년",
-        "sold_out_keywords": ["일시품절 된 상품입니다", "일시품절"],
-        "cart_selector": None,
-        "use_http_first": True,
-    },
-    {
-        "name": "롯데온 (토이저러스)",
-        "url": "https://www.lotteon.com/m/product/LM4902370554540",
-        "valid_keyword": "젤다의전설",
-        "sold_out_keywords": ["품절된 상품입니다", "일시품절"],
-        "cart_selector": None,
-        "use_http_first": False,
-    },
 ]
 
 
@@ -179,7 +163,7 @@ def check_store_playwright(context, store: dict) -> tuple[str, str]:
         try:
             page.wait_for_function(
                 f"() => document.body && document.body.innerText.includes('{valid_kw}')",
-                timeout=12000,
+                timeout=18000,
             )
         except Exception as wait_err:
             if goto_error is not None:
