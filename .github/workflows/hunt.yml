@@ -48,12 +48,15 @@ jobs:
             --query "data[?\"lifecycle-state\"!='TERMINATED'].id | [0]" \
             --raw-output)
 
-          for i in $(seq 1 350); do
+          RATE_LIMIT_STREAK=0
+
+          for i in $(seq 1 240); do
             NOW=$(TZ=Asia/Seoul date '+%H:%M:%S')
+            WAIT=$((60 + RANDOM % 15))
 
             # 1단계: 인스턴스가 없으면 1 OCPU / 6GB 생성 시도
             if [ -z "$INST_ID" ] || [ "$INST_ID" = "None" ]; then
-              echo "[$i/350] $NOW [1단계] ARM 1/6 생성 시도..."
+              echo "[$i/240] $NOW [1단계] ARM 1/6 생성 시도..."
               OUT=$(oci compute instance launch --no-retry \
                 --availability-domain "$AD" \
                 --compartment-id "$COMP_ID" \
@@ -67,16 +70,28 @@ jobs:
                 --query "data.id" --raw-output 2>&1)
 
               if [[ "$OUT" == ocid1.instance.* ]]; then
+                RATE_LIMIT_STREAK=0
                 INST_ID="$OUT"
                 echo "  -> 성공: $INST_ID"
                 send_discord "@everyone 🎉 **[$NOW] 1단계 성공!** 오사카 ARM(1/6) 생성 완료! 잠시 후 2/12 업그레이드를 자동 시작합니다."
               elif echo "$OUT" | grep -qi "Out of host capacity"; then
-                echo "  -> 재고 없음 (Out of host capacity)"
-                send_discord "⏳ [$NOW] ($i/350) [1단계] 오사카 ARM 1/6 재고 없음"
+                RATE_LIMIT_STREAK=0
+                echo "  -> 재고 없음 (Out of host capacity) — ${WAIT}초 대기"
+                if [ $((i % 50)) -eq 1 ]; then
+                  send_discord "⏳ [$NOW] ($i/240) [1단계] 정상 탐색 중 (오사카 ARM 1/6 재고 없음)"
+                fi
               elif echo "$OUT" | grep -qiE "TooManyRequests|429"; then
-                echo "  -> 속도 제한 감지 (429 TooManyRequests) — 120초 대기"
-                send_discord "⚠️ [$NOW] ($i/350) OCI 429 속도 제한 감지 — 2분 대기 후 재시도"
-                sleep 120
+                RATE_LIMIT_STREAK=$((RATE_LIMIT_STREAK + 1))
+                case "$RATE_LIMIT_STREAK" in
+                  1) BACKOFF=180 ;;
+                  2) BACKOFF=300 ;;
+                  *) BACKOFF=600 ;;
+                esac
+                echo "  -> 429 속도 제한 (${RATE_LIMIT_STREAK}회 연속) — ${BACKOFF}초 대기"
+                if [ "$RATE_LIMIT_STREAK" -eq 1 ] || [ "$RATE_LIMIT_STREAK" -eq 3 ]; then
+                  send_discord "⚠️ [$NOW] ($i/240) OCI 429 속도 제한 (${RATE_LIMIT_STREAK}연속) — $((BACKOFF / 60))분 휴식 후 재시도"
+                fi
+                sleep "$BACKOFF"
                 continue
               else
                 ERR_BRIEF=$(echo "$OUT" | tr '\n' ' ' | cut -c 1-300)
@@ -84,7 +99,7 @@ jobs:
                 send_discord "@everyone 🚨 **[$NOW] 설정/API 에러 발생 (중단됨)**\n\`\`\`$ERR_BRIEF\`\`\`"
                 exit 1
               fi
-              sleep 45
+              sleep "$WAIT"
               continue
             fi
 
@@ -99,7 +114,7 @@ jobs:
                 ;;
             esac
 
-            echo "[$i/350] $NOW [2단계] 2/12 업그레이드 시도..."
+            echo "[$i/240] $NOW [2단계] 2/12 업그레이드 시도..."
             UP_OUT=$(oci compute instance update --no-retry \
               --instance-id "$INST_ID" \
               --shape-config '{"ocpus":2,"memoryInGBs":12}' \
@@ -110,13 +125,22 @@ jobs:
               send_discord "@everyone 🚀 **[$NOW] 2단계 성공!** 오사카 ARM 2 OCPU / 12GB 업그레이드 완료! 이제 워크플로를 꺼주세요."
               exit 0
             elif echo "$UP_OUT" | grep -qiE "TooManyRequests|429"; then
-              echo "  -> 2단계 속도 제한 (429) — 120초 대기"
-              sleep 120
+              RATE_LIMIT_STREAK=$((RATE_LIMIT_STREAK + 1))
+              case "$RATE_LIMIT_STREAK" in
+                1) BACKOFF=180 ;;
+                2) BACKOFF=300 ;;
+                *) BACKOFF=600 ;;
+              esac
+              echo "  -> 2단계 429 속도 제한 (${RATE_LIMIT_STREAK}회 연속) — ${BACKOFF}초 대기"
+              sleep "$BACKOFF"
               continue
             else
+              RATE_LIMIT_STREAK=0
               ERR_BRIEF=$(echo "$UP_OUT" | tr '\n' ' ' | cut -c 1-200)
               echo "  -> 2단계 대기/응답: $ERR_BRIEF"
-              send_discord "⏳ [$NOW] ($i/350) [2단계] 1/6 보유 중 — 2/12 업그레이드 대기"
+              if [ $((i % 50)) -eq 1 ]; then
+                send_discord "⏳ [$NOW] ($i/240) [2단계] 1/6 보유 중 — 2/12 업그레이드 대기"
+              fi
             fi
-            sleep 45
+            sleep "$WAIT"
           done
