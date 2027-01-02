@@ -9,7 +9,7 @@ WEBHOOK_URL = os.environ["NINCASE_DISCORD_WEBHOOK_URL"]
 KST = timezone(timedelta(hours=9))
 
 # 생존 알림 주기 (초) — 기본 2시간(7200초). 1시간마다 받고 싶으면 3600으로 변경
-HEARTBEAT_INTERVAL_SEC = 7200
+HEARTBEAT_INTERVAL_SEC = 600
 # 특정 스토어가 연속으로 로드 실패할 때 경고를 보낼 기준 횟수
 CONSECUTIVE_FAIL_THRESHOLD = 10
 
