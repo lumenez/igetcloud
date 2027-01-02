@@ -50,13 +50,13 @@ jobs:
 
           RATE_LIMIT_STREAK=0
 
-          for i in $(seq 1 240); do
+          for i in $(seq 1 115); do
             NOW=$(TZ=Asia/Seoul date '+%H:%M:%S')
-            WAIT=$((60 + RANDOM % 15))
+            WAIT=$((130 + RANDOM % 30))
 
             # 1단계: 인스턴스가 없으면 1 OCPU / 6GB 생성 시도
             if [ -z "$INST_ID" ] || [ "$INST_ID" = "None" ]; then
-              echo "[$i/240] $NOW [1단계] ARM 1/6 생성 시도..."
+              echo "[$i/115] $NOW [1단계] ARM 1/6 생성 시도..."
               OUT=$(oci compute instance launch --no-retry \
                 --availability-domain "$AD" \
                 --compartment-id "$COMP_ID" \
@@ -77,8 +77,8 @@ jobs:
               elif echo "$OUT" | grep -qi "Out of host capacity"; then
                 RATE_LIMIT_STREAK=0
                 echo "  -> 재고 없음 (Out of host capacity) — ${WAIT}초 대기"
-                if [ $((i % 50)) -eq 1 ]; then
-                  send_discord "⏳ [$NOW] ($i/240) [1단계] 정상 탐색 중 (오사카 ARM 1/6 재고 없음)"
+                if [ $((i % 25)) -eq 1 ]; then
+                  send_discord "⏳ [$NOW] ($i/115) [1단계] 정상 탐색 중 (오사카 ARM 1/6 재고 없음)"
                 fi
               elif echo "$OUT" | grep -qiE "TooManyRequests|429"; then
                 RATE_LIMIT_STREAK=$((RATE_LIMIT_STREAK + 1))
@@ -89,7 +89,7 @@ jobs:
                 esac
                 echo "  -> 429 속도 제한 (${RATE_LIMIT_STREAK}회 연속) — ${BACKOFF}초 대기"
                 if [ "$RATE_LIMIT_STREAK" -eq 1 ] || [ "$RATE_LIMIT_STREAK" -eq 3 ]; then
-                  send_discord "⚠️ [$NOW] ($i/240) OCI 429 속도 제한 (${RATE_LIMIT_STREAK}연속) — $((BACKOFF / 60))분 휴식 후 재시도"
+                  send_discord "⚠️ [$NOW] ($i/115) OCI 429 속도 제한 (${RATE_LIMIT_STREAK}연속) — $((BACKOFF / 60))분 휴식 후 재시도"
                 fi
                 sleep "$BACKOFF"
                 continue
@@ -114,7 +114,7 @@ jobs:
                 ;;
             esac
 
-            echo "[$i/240] $NOW [2단계] 2/12 업그레이드 시도..."
+            echo "[$i/115] $NOW [2단계] 2/12 업그레이드 시도..."
             UP_OUT=$(oci compute instance update --no-retry \
               --instance-id "$INST_ID" \
               --shape-config '{"ocpus":2,"memoryInGBs":12}' \
@@ -138,8 +138,8 @@ jobs:
               RATE_LIMIT_STREAK=0
               ERR_BRIEF=$(echo "$UP_OUT" | tr '\n' ' ' | cut -c 1-200)
               echo "  -> 2단계 대기/응답: $ERR_BRIEF"
-              if [ $((i % 50)) -eq 1 ]; then
-                send_discord "⏳ [$NOW] ($i/240) [2단계] 1/6 보유 중 — 2/12 업그레이드 대기"
+              if [ $((i % 25)) -eq 1 ]; then
+                send_discord "⏳ [$NOW] ($i/115) [2단계] 1/6 보유 중 — 2/12 업그레이드 대기"
               fi
             fi
             sleep "$WAIT"
